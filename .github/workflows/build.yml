@@ -1,0 +1,55 @@
+name: build-windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build nekostage.exe
+        run: cargo build --release
+        working-directory: backend
+      - name: Download ffmpeg
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ff.zip
+          Expand-Archive ff.zip -DestinationPath ff
+          $exe = Get-ChildItem -Recurse ff -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $exe.FullName ffmpeg.exe
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/NEKOSTAGE | Out-Null
+          Copy-Item backend/target/release/nekostage.exe dist/NEKOSTAGE/
+          Copy-Item ffmpeg.exe dist/NEKOSTAGE/
+          Copy-Item -Recurse web dist/NEKOSTAGE/web
+          Copy-Item README.txt, LICENSE dist/NEKOSTAGE/
+          Compress-Archive -Path dist/NEKOSTAGE -DestinationPath NEKOSTAGE-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEKOSTAGE-windows
+          path: NEKOSTAGE-windows.zip
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path backend/Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
+          "tag=v$v" >> $env:GITHUB_OUTPUT
+      - name: Release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: NEKOSTAGE ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          files: NEKOSTAGE-windows.zip
+          make_latest: true
+          body: |
+            Download NEKOSTAGE-windows.zip, extract, double-click nekostage.exe. ffmpeg sudah termasuk.
+            Download NEKOSTAGE-windows.zip, extract, then double-click nekostage.exe. ffmpeg included.
